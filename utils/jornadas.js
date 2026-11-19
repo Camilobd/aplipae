@@ -43,7 +43,9 @@ export async function planificarJornada({ interseccionId, inicio, fin, tiposSele
     interseccionId,
     fechaInicio: Timestamp.fromDate(inicio),
     fechaFin: Timestamp.fromDate(fin),
-    tiposSeleccionados: tiposSeleccionados ?? null, // null = todos los tipos activos del catálogo
+    // Códigos de categorías (conteo general) o subcategorías (conteo específico). null = sin configurar:
+    // todas las categorías en específico (ver utils/tipologia.js)
+    tiposSeleccionados: tiposSeleccionados ?? null,
     fechaCreacion: Timestamp.now(),
   });
   return { id: docRef.id };
@@ -77,6 +79,19 @@ export async function actualizarTiposJornada(jornadaId, codigosTipos) {
 
 export async function eliminarJornada(id) {
   await deleteDoc(doc(db, 'jornadas', id));
+}
+
+// Códigos de tipo que ya tienen conteos (sin anulados) en la nube para la jornada.
+// Sirve para impedir que una categoría cambie de nivel (general <-> específico) cuando ya se contó.
+export async function codigosConConteos(jornadaId) {
+  const snap = await getDocs(query(collection(db, 'conteos'), where('jornadaId', '==', jornadaId)));
+  const usados = new Set();
+  snap.docs.forEach((d) => {
+    (d.data().registros || []).forEach((r) => {
+      if (r.x !== 1 && r.k) usados.add(r.k);
+    });
+  });
+  return usados;
 }
 
 /* ---------- Borrado protegido ---------- */

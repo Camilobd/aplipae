@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react';
 import {
   View, Text, TouchableOpacity, Modal, Button, ScrollView, ActivityIndicator, Alert,
+  TextInput, KeyboardAvoidingView, Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
@@ -14,6 +15,7 @@ import {
   ACCESOS, nombreAcceso, ordenarTrayectorias, tituloTrayectoria, textoSalidas,
   codigoTrayectoria, tieneRetorno,
 } from '../constants/rilsa';
+import { tiposEfectivos, etiquetaTipo } from '../utils/tipologia';
 import { styles } from './AsignacionesScreen.styles';
 import { colors, spacing, radius } from '../styles/theme';
 
@@ -30,7 +32,7 @@ export default function AsignacionesScreen({ route, navigation }) {
 
   // objetivo: { trayectorias: [...], masivo: boolean, titulo: string } | null
   const [objetivo, setObjetivo] = useState(null);
-  // config: { [aforadorId]: { tipos: [codigos], asignacionId: id|null } }
+  // config: { [aforadorId]: { tipos: [codigos], asignacionId: id|null, observacion: string } }
   const [config, setConfig] = useState({});
   const [reemplazando, setReemplazando] = useState(null); // aforadorId que se está reemplazando
   const [guardando, setGuardando] = useState(false);
@@ -52,21 +54,18 @@ export default function AsignacionesScreen({ route, navigation }) {
 
   useFocusEffect(useCallback(() => { cargar(); }, []));
 
-  // Tipos que cuenta la jornada (siempre incluye "Otros / no identificado", RN-4)
-  const seleccionJornada = jornada.tiposSeleccionados;
-  const universo = catalogo.filter(
-    (t) => t.codigo === 'OTR' || (t.activo && (!seleccionJornada || seleccionJornada.includes(t.codigo)))
-  );
+  // Tipos que cuenta la jornada: categorías en general o subcategorías en específico, mezclables
+  // entre categorías (siempre incluye "Otros / no identificado", RN-4)
+  const universo = tiposEfectivos(jornada.tiposSeleccionados, catalogo);
   const grupos = [...new Set(universo.map((t) => t.grupo))];
 
-  const etiquetaTipo = (codigo) => {
+  const etiquetaDeCodigo = (codigo) => {
     const t = catalogo.find((x) => x.codigo === codigo);
-    return t ? `${t.nombre} (${t.codigo})` : codigo;
+    return t ? etiquetaTipo(t) : codigo;
   };
-  const etiquetasTipos = (codigos) => codigos.map(etiquetaTipo).join(', ');
+  const etiquetasTipos = (codigos) => codigos.map(etiquetaDeCodigo).join(', ');
 
   const nombreAforador = (id) => aforadores.find((a) => a.id === id)?.nombre || 'el aforador';
-  const primerNombre = (id) => nombreAforador(id).split(' ')[0];
   const asignadosDe = (trayectoriaId) => asignaciones.filter((a) => a.trayectoriaId === trayectoriaId);
 
   const sinCubrirDe = (trayectoriaId) => {
@@ -80,7 +79,11 @@ export default function AsignacionesScreen({ route, navigation }) {
     const inicial = {};
     if (!masivo) {
       asignadosDe(lista[0].id).forEach((a) => {
-        inicial[a.aforadorId] = { tipos: a.tiposAsignados || [], asignacionId: a.id };
+        inicial[a.aforadorId] = {
+          tipos: a.tiposAsignados || [],
+          asignacionId: a.id,
+          observacion: a.observacion || '',
+        };
       });
     }
     // En modo masivo se parte vacío: lo que se guarde reemplaza lo asignado en esas trayectorias
@@ -100,54 +103,39 @@ export default function AsignacionesScreen({ route, navigation }) {
         const { [aforadorId]: _quitado, ...resto } = prev;
         return resto;
       }
-      // El nuevo aforador parte con los tipos que nadie ha tomado todavía
-      const tomados = new Set(Object.values(prev).flatMap((c) => c.tipos));
-      const libres = universo.filter((t) => !tomados.has(t.codigo)).map((t) => t.codigo);
-      return { ...prev, [aforadorId]: { tipos: libres, asignacionId: null } };
+      // El nuevo aforador parte con todos los tipos de la jornada; se le quitan los que no cuente.
+      // Varios aforadores pueden contar el mismo tipo (por ejemplo, uno por carril).
+      return {
+        ...prev,
+        [aforadorId]: { tipos: universo.map((t) => t.codigo), asignacionId: null, observacion: '' },
+      };
     });
   };
 
-  // Un tipo pertenece a un solo aforador: si lo tenía otro, pasa al actual
   const toggleTipo = (aforadorId, codigo) => {
     setConfig((prev) => {
       const actual = prev[aforadorId];
-      if (actual.tipos.includes(codigo)) {
-        return { ...prev, [aforadorId]: { ...actual, tipos: actual.tipos.filter((c) => c !== codigo) } };
-      }
-      const siguiente = {};
-      Object.keys(prev).forEach((id) => {
-        siguiente[id] =
-          id === aforadorId
-            ? { ...prev[id], tipos: [...prev[id].tipos, codigo] }
-            : { ...prev[id], tipos: prev[id].tipos.filter((c) => c !== codigo) };
-      });
-      return siguiente;
+      const tipos = actual.tipos.includes(codigo)
+        ? actual.tipos.filter((c) => c !== codigo)
+        : [...actual.tipos, codigo];
+      return { ...prev, [aforadorId]: { ...actual, tipos } };
     });
   };
 
   // Asigna o quita todos los tipos de una categoría de una vez
   const toggleGrupo = (aforadorId, codigos) => {
     setConfig((prev) => {
-      const todosMios = codigos.every((c) => prev[aforadorId].tipos.includes(c));
-      const siguiente = {};
-      Object.keys(prev).forEach((id) => {
-        if (id === aforadorId) {
-          siguiente[id] = {
-            ...prev[id],
-            tipos: todosMios
-              ? prev[id].tipos.filter((c) => !codigos.includes(c))
-              : [...new Set([...prev[id].tipos, ...codigos])],
-          };
-        } else {
-          siguiente[id] = {
-            ...prev[id],
-            tipos: todosMios ? prev[id].tipos : prev[id].tipos.filter((c) => !codigos.includes(c)),
-          };
-        }
-      });
-      return siguiente;
+      const actual = prev[aforadorId];
+      const todosMios = codigos.every((c) => actual.tipos.includes(c));
+      const tipos = todosMios
+        ? actual.tipos.filter((c) => !codigos.includes(c))
+        : [...new Set([...actual.tipos, ...codigos])];
+      return { ...prev, [aforadorId]: { ...actual, tipos } };
     });
   };
+
+  const cambiarObservacion = (aforadorId, texto) =>
+    setConfig((prev) => ({ ...prev, [aforadorId]: { ...prev[aforadorId], observacion: texto } }));
 
   const idsConfig = Object.keys(config);
   const sinCubrirModal =
@@ -165,9 +153,12 @@ export default function AsignacionesScreen({ route, navigation }) {
 
         idsConfig.forEach((aforadorId) => {
           const c = config[aforadorId];
+          const observacion = (c.observacion || '').trim();
           const existente = existentes.find((a) => a.aforadorId === aforadorId);
           if (existente) {
-            operaciones.push(actualizarAsignacion(existente.id, { tiposAsignados: c.tipos }));
+            operaciones.push(
+              actualizarAsignacion(existente.id, { tiposAsignados: c.tipos, observacion })
+            );
           } else {
             operaciones.push(
               asignarAforador({
@@ -175,6 +166,7 @@ export default function AsignacionesScreen({ route, navigation }) {
                 trayectoriaId: t.id,
                 aforadorId,
                 tiposAsignados: c.tipos,
+                observacion,
               })
             );
           }
@@ -234,7 +226,7 @@ export default function AsignacionesScreen({ route, navigation }) {
     const asignacion = asignaciones.find((a) => a.id === original.asignacionId);
     Alert.alert(
       'Reemplazar aforador',
-      `${nombreAforador(reemplazando)} será reemplazado por ${nuevo.nombre}. Hereda sus tipos de vehículo y el cambio queda en el historial.`,
+      `${nombreAforador(reemplazando)} será reemplazado por ${nuevo.nombre}. Hereda sus tipos de vehículo y su observación, y el cambio queda en el historial.`,
       [
         { text: 'Cancelar', style: 'cancel' },
         {
@@ -331,6 +323,9 @@ export default function AsignacionesScreen({ route, navigation }) {
                             <Text style={styles.asigDetalle}>
                               {a.tiposAsignados?.length ? etiquetasTipos(a.tiposAsignados) : 'Sin tipos definidos'}
                             </Text>
+                            {!!a.observacion && (
+                              <Text style={styles.asigObservacion}>Observación: {a.observacion}</Text>
+                            )}
                           </View>
                         ))
                       )}
@@ -354,7 +349,10 @@ export default function AsignacionesScreen({ route, navigation }) {
       </ScrollView>
 
       <Modal visible={!!objetivo} animationType="slide" transparent>
-        <View style={styles.modalFondo}>
+        <KeyboardAvoidingView
+          style={styles.modalFondo}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
           <View style={styles.modalCaja}>
             {reemplazando ? (
               <>
@@ -393,7 +391,7 @@ export default function AsignacionesScreen({ route, navigation }) {
                   <Text style={styles.botonNuevoAforadorTexto}>+ Nuevo aforador</Text>
                 </TouchableOpacity>
 
-                <ScrollView>
+                <ScrollView keyboardShouldPersistTaps="handled">
                   {aforadores.length === 0 ? (
                     <Text style={styles.vacioModal}>No hay aforadores activos registrados.</Text>
                   ) : (
@@ -422,7 +420,7 @@ export default function AsignacionesScreen({ route, navigation }) {
                             <View style={styles.panel}>
                               <Text style={styles.panelTitulo}>Tipos de vehículo que cuenta</Text>
                               <Text style={styles.ayudaPanel}>
-                                Cada tipo pertenece a un solo aforador. Si tocas uno que ya tiene dueño, pasa a este aforador.
+                                Varios aforadores pueden contar el mismo tipo (por ejemplo, uno por carril). Usa la observación para distinguirlos.
                               </Text>
 
                               {grupos.map((grupo) => {
@@ -444,9 +442,6 @@ export default function AsignacionesScreen({ route, navigation }) {
 
                                     {tiposGrupo.map((t) => {
                                       const mio = c.tipos.includes(t.codigo);
-                                      const dueno = idsConfig.find(
-                                        (id) => id !== af.id && config[id].tipos.includes(t.codigo)
-                                      );
                                       return (
                                         <TouchableOpacity
                                           key={t.codigo}
@@ -457,15 +452,11 @@ export default function AsignacionesScreen({ route, navigation }) {
                                             {mio && <Ionicons name="checkmark" size={12} color={colors.surface} />}
                                           </View>
                                           <Text style={styles.tipoCodigo}>{t.codigo}</Text>
-                                          <Text
-                                            style={[styles.tipoNombre, !mio && dueno && styles.tipoNombreTomado]}
-                                            numberOfLines={2}
-                                          >
-                                            {t.nombre}
+                                          <Text style={styles.tipoNombre} numberOfLines={2}>
+                                            {t.nivel === 'categoria' && t.codigo !== 'OTR'
+                                              ? `${t.nombre} (general)`
+                                              : t.nombre}
                                           </Text>
-                                          {!mio && dueno && (
-                                            <Text style={styles.tipoDueno}>de {primerNombre(dueno)}</Text>
-                                          )}
                                         </TouchableOpacity>
                                       );
                                     })}
@@ -476,6 +467,16 @@ export default function AsignacionesScreen({ route, navigation }) {
                               {c.tipos.length === 0 && (
                                 <Text style={styles.ayuda}>Toca un tipo para asignárselo a este aforador.</Text>
                               )}
+
+                              <Text style={styles.panelTitulo}>Observación (opcional)</Text>
+                              <TextInput
+                                style={styles.observacionInput}
+                                value={c.observacion}
+                                onChangeText={(texto) => cambiarObservacion(af.id, texto)}
+                                placeholder="Ej.: carril derecho"
+                                placeholderTextColor="#8aa0a8"
+                                maxLength={120}
+                              />
                             </View>
                           )}
                         </View>
@@ -505,7 +506,7 @@ export default function AsignacionesScreen({ route, navigation }) {
               </>
             )}
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );

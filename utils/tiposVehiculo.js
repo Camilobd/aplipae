@@ -1,43 +1,54 @@
-import { collection, addDoc, getDocs, doc, updateDoc, query } from 'firebase/firestore';
+import { collection, addDoc, getDocs, doc, updateDoc, deleteDoc } from 'firebase/firestore';
 import { db } from '../firebaseConfig';
+import { planificarSincronizacion } from '../constants/catalogoVehiculos';
 
-const CATALOGO_BASE = [
-  { codigo: 'L', nombre: 'Automóviles', grupo: 'Liviano' },
-  { codigo: 'M', nombre: 'Motos', grupo: 'Liviano' },
-  { codigo: 'BIC', nombre: 'Bicicletas', grupo: 'Liviano' },
-  { codigo: 'C', nombre: 'Colectivos', grupo: 'Público' },
-  { codigo: 'BT', nombre: 'Buseta/Busetón', grupo: 'Público' },
-  { codigo: 'B', nombre: 'Buses', grupo: 'Público' },
-  { codigo: 'ESP', nombre: 'Vehículos servicio especial (placa blanca)', grupo: 'Público' },
-  { codigo: 'INT', nombre: 'Transporte Intermunicipal', grupo: 'Público' },
-  { codigo: 'C2P', nombre: 'Camiones de 2 ejes pequeño', grupo: 'Camión' },
-  { codigo: 'C2G', nombre: 'Camiones de 2 ejes grande', grupo: 'Camión' },
-  { codigo: 'C3', nombre: 'Camiones de 3 ejes', grupo: 'Camión' },
-  { codigo: 'C4', nombre: 'Camiones de 4 ejes', grupo: 'Camión' },
-  { codigo: 'C5', nombre: 'Camiones de 5 ejes', grupo: 'Camión' },
-  { codigo: 'C6', nombre: 'Camiones de 6 ejes', grupo: 'Camión' },
-  { codigo: '>C6', nombre: 'Camiones de más de 6 ejes', grupo: 'Camión' },
-  { codigo: 'OTR', nombre: 'Otros / no identificado', grupo: 'Otros' }, // RN-4: obligatorio, siempre activo
-];
+let sincronizacionEnCurso = null;
 
-// Crea el catálogo una sola vez, la primera vez que alguien entra a la pantalla
-export async function asegurarCatalogoBase() {
+// Deja la colección "tiposVehiculo" igual al catálogo base (constants/catalogoVehiculos.js).
+// Solo la puede ejecutar el administrador: las reglas de Firestore no dejan escribir al aforador.
+// Es idempotente. Si varias pantallas la piden a la vez, comparten una sola ejecución.
+export function sincronizarCatalogo() {
+  if (sincronizacionEnCurso) return sincronizacionEnCurso;
+
+  sincronizacionEnCurso = (async () => {
+    const coleccion = collection(db, 'tiposVehiculo');
+    const snap = await getDocs(coleccion);
+    const existentes = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    const { crear, actualizar, eliminar } = planificarSincronizacion(existentes);
+
+    await Promise.all([
+      ...crear.map((t) => addDoc(coleccion, t)),
+      ...actualizar.map(({ id, cambios }) => updateDoc(doc(db, 'tiposVehiculo', id), cambios)),
+      ...eliminar.map((id) => deleteDoc(doc(db, 'tiposVehiculo', id))),
+    ]);
+
+    return { creados: crear.length, actualizados: actualizar.length, eliminados: eliminar.length };
+  })().finally(() => {
+    sincronizacionEnCurso = null;
+  });
+
+  return sincronizacionEnCurso;
+}
+
+// Solo lectura: lo usan también los aforadores. Devuelve categorías y subcategorías en orden.
+export async function getTiposVehiculo() {
   const snap = await getDocs(collection(db, 'tiposVehiculo'));
-  if (!snap.empty) return;
-  await Promise.all(
-    CATALOGO_BASE.map((t) => addDoc(collection(db, 'tiposVehiculo'), { ...t, activo: true }))
+  const lista = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  return lista.sort(
+    (a, b) => (a.orden ?? 999) - (b.orden ?? 999) || String(a.codigo).localeCompare(String(b.codigo))
   );
 }
 
-const ORDEN_GRUPO = { Liviano: 0, Público: 1, Camión: 2, Otros: 3 };
-
-export async function getTiposVehiculo() {
-  await asegurarCatalogoBase();
-  const snap = await getDocs(query(collection(db, 'tiposVehiculo')));
-  const lista = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-  return lista.sort(
-    (a, b) => (ORDEN_GRUPO[a.grupo] ?? 9) - (ORDEN_GRUPO[b.grupo] ?? 9) || a.codigo.localeCompare(b.codigo)
-  );
+// [{ categoria, subcategorias: [...] }] en el orden del catálogo
+export function agruparPorCategoria(catalogo) {
+  return catalogo
+    .filter((t) => t.nivel === 'categoria')
+    .map((categoria) => ({
+      categoria,
+      subcategorias: catalogo.filter(
+        (t) => t.nivel === 'subcategoria' && t.categoriaCodigo === categoria.codigo
+      ),
+    }));
 }
 
 export async function toggleActivoTipo(id, activo) {

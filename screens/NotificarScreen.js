@@ -56,7 +56,11 @@ export default function NotificarScreen({ route }) {
       const t = trayPorId[a.trayectoriaId];
       if (!t) return;
       if (!tareasPorAforador[a.aforadorId]) tareasPorAforador[a.aforadorId] = [];
-      tareasPorAforador[a.aforadorId].push({ trayectoria: t, tipos: a.tiposAsignados || [] });
+      tareasPorAforador[a.aforadorId].push({
+        trayectoria: t,
+        tipos: a.tiposAsignados || [],
+        observacion: (a.observacion || '').trim(),
+      });
     });
 
     const lista = Object.keys(tareasPorAforador)

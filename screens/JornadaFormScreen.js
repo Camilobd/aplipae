@@ -91,6 +91,7 @@ export default function JornadaFormScreen({ route, navigation }) {
                   trayectoriaId: a.trayectoriaId,
                   aforadorId: a.aforadorId,
                   tiposAsignados: a.tiposAsignados ?? [],
+                  observacion: a.observacion ?? '',
                 })
               )
           );

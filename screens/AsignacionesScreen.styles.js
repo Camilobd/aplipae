@@ -23,6 +23,7 @@ export const styles = StyleSheet.create({
   asigFila: { marginTop: 6 },
   asigNombre: { fontSize: 12, fontWeight: '700', color: colors.primary },
   asigDetalle: { fontSize: 11, color: colors.textMuted },
+  asigObservacion: { fontSize: 11, color: colors.text, fontStyle: 'italic', marginTop: 1 },
   advertencia: { fontSize: 11, color: '#B7791F', marginTop: 6, fontWeight: '600' },
   sinAforador: { fontSize: 11, color: colors.textMuted, fontStyle: 'italic', marginTop: 4 },
   botonAsignar: { width: 34, height: 34, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
@@ -76,8 +77,10 @@ export const styles = StyleSheet.create({
   tipoCheckActivo: { backgroundColor: colors.accent, borderColor: colors.accent },
   tipoCodigo: { color: colors.surface, fontSize: 11, fontWeight: '800', width: 38 },
   tipoNombre: { color: colors.surface, fontSize: 13, flex: 1 },
-  tipoNombreTomado: { opacity: 0.55 },
-  tipoDueno: { color: '#F6AD55', fontSize: 11, fontWeight: '700', marginLeft: spacing.xs },
+  observacionInput: {
+    backgroundColor: colors.surface, color: colors.text, borderRadius: radius.sm,
+    paddingHorizontal: spacing.sm, paddingVertical: 6, fontSize: 13, marginTop: 2,
+  },
 
   chipsFila: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   chip: {

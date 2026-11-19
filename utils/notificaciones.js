@@ -2,6 +2,7 @@ import { collection, doc, getDocs, query, setDoc, where, Timestamp } from 'fireb
 import { db } from '../firebaseConfig';
 import { formatoRango } from './fechas';
 import { nombreAcceso, salidasDe, textoSalidas, tituloTrayectoria } from '../constants/rilsa';
+import { etiquetaTipo } from './tipologia';
 
 const escapar = (s) =>
   String(s ?? '')
@@ -11,7 +12,7 @@ const escapar = (s) =>
     .replace(/"/g, '&quot;');
 
 // Resume lo que el aforador recibió. Si cambia el horario, las trayectorias, las salidas
-// o los tipos, la huella cambia y la app sabe que hay que avisarle de nuevo.
+// los tipos o la observación, la huella cambia y la app sabe que hay que avisarle de nuevo.
 export function huellaDe(jornada, tareas) {
   const ini = jornada.fechaInicio?.toMillis?.() ?? 0;
   const fin = jornada.fechaFin?.toMillis?.() ?? 0;
@@ -20,7 +21,7 @@ export function huellaDe(jornada, tareas) {
       (t) =>
         `${t.trayectoria.id}:${t.trayectoria.origenCodigo}>${salidasDe(t.trayectoria).join('.')}:${[...t.tipos]
           .sort()
-          .join(',')}`
+          .join(',')}${t.observacion ? `#${t.observacion}` : ''}`
     )
     .sort();
   return [ini, fin, ...partes].join('|');
@@ -48,7 +49,7 @@ export function textoRango(jornada) {
 export function armarDetalleHtml({ interseccion, jornada, tareas, catalogo }) {
   const nombreTipo = (codigo) => {
     const t = catalogo.find((x) => x.codigo === codigo);
-    return t ? `${t.nombre} (${t.codigo})` : codigo;
+    return t ? etiquetaTipo(t) : codigo;
   };
 
   const mapa =
@@ -58,12 +59,14 @@ export function armarDetalleHtml({ interseccion, jornada, tareas, catalogo }) {
 
   const items = tareas
     .map(
-      ({ trayectoria, tipos }) =>
+      ({ trayectoria, tipos, observacion }) =>
         `<li style="margin-bottom:10px"><b>${escapar(tituloTrayectoria(trayectoria))}:</b> entra por ${escapar(
           nombreAcceso(trayectoria.origenCodigo)
         )} y sale por ${escapar(textoSalidas(trayectoria))}<br><i>Vehículos que cuentas:</i> ${escapar(
           tipos.length ? tipos.map(nombreTipo).join(', ') : 'sin tipos definidos'
-        )}</li>`
+        )}${
+          observacion ? `<br><i>Observación:</i> ${escapar(observacion)}` : ''
+        }</li>`
     )
     .join('');
 

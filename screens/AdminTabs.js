@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
 import AforadoresListScreen from './AforadoresListScreen';
@@ -5,6 +6,7 @@ import ZonasAforoScreen from './ZonasAforoScreen';
 import ReportesScreen from './ReportesScreen';
 import TiposVehiculoScreen from './TiposVehiculoScreen';
 import BotonCerrarSesion from '../components/BotonCerrarSesion';
+import { sincronizarCatalogo } from '../utils/tiposVehiculo';
 import { colors } from '../styles/theme';
 
 const Tab = createBottomTabNavigator();
@@ -17,6 +19,11 @@ const ICONOS = {
 };
 
 export default function AdminTabs() {
+  // El administrador siempre pasa por aquí: deja el catálogo de vehículos al día para todos los usuarios
+  useEffect(() => {
+    sincronizarCatalogo().catch((e) => console.warn('Catálogo de vehículos:', e.message));
+  }, []);
+
   return (
     <Tab.Navigator
       screenOptions={({ route }) => ({
