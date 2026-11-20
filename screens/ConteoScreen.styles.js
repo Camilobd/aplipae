@@ -1,6 +1,11 @@
 import { StyleSheet } from 'react-native';
 import { colors, spacing, radius, typography } from '../styles/theme';
 
+// Medidas de la matriz (la columna de entradas, las celdas y las salidas de cada fila deben alinear)
+export const ANCHO_ENTRADA = 78;
+export const ALTO_CABECERA = 92;
+export const ANCHO_SALIDAS = 92;
+
 export const styles = StyleSheet.create({
   raiz: { flex: 1, backgroundColor: colors.background },
   centrado: {
@@ -10,9 +15,12 @@ export const styles = StyleSheet.create({
   textoCentro: { color: colors.textMuted, textAlign: 'center', fontSize: 14, marginTop: spacing.sm },
 
   // Pantalla de inicio
+  inicioContenido: { alignItems: 'center', padding: spacing.lg, paddingBottom: spacing.xl },
   tituloInicio: { ...typography.label, fontSize: 20, color: colors.primary, marginTop: spacing.md, textAlign: 'center' },
-  textoInicio: { fontSize: 14, color: colors.text, marginTop: 4, textAlign: 'center' },
-  trayItem: { fontSize: 13, color: colors.text, marginTop: 6, textAlign: 'center' },
+  inicioEntrada: { alignItems: 'center', marginTop: spacing.md },
+  textoInicio: { fontSize: 14, color: colors.text, marginTop: 4, textAlign: 'center', fontWeight: '700' },
+  trayItem: { fontSize: 13, color: colors.text, marginTop: 4, textAlign: 'center' },
+  inicioObservacion: { fontSize: 12, color: colors.primary, fontStyle: 'italic', marginTop: 4, textAlign: 'center' },
   notaInicio: {
     fontSize: 12, color: colors.textMuted, textAlign: 'center',
     marginTop: spacing.lg, marginBottom: spacing.lg,
@@ -23,7 +31,7 @@ export const styles = StyleSheet.create({
   },
   botonIniciarTexto: { color: colors.surface, fontWeight: '800', fontSize: 16 },
 
-  // Cabecera del conteo
+  // Cabecera del conteo (vertical)
   cabecera: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
     backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border,
@@ -38,13 +46,25 @@ export const styles = StyleSheet.create({
   },
   badgeSyncTexto: { fontSize: 11, fontWeight: '700' },
 
+  // Barra única del giro horizontal
+  barraHorizontal: {
+    flexDirection: 'row', alignItems: 'center', gap: spacing.md,
+    backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border,
+    paddingHorizontal: spacing.md, paddingVertical: 4,
+  },
+  barraTitulo: { flexShrink: 1, maxWidth: '28%' },
+  barraTotal: { alignItems: 'center' },
+  totalCompacto: { fontSize: 22, fontWeight: '800', color: colors.primary, lineHeight: 24 },
+  barraUltimo: { flex: 1, fontSize: 11, color: colors.textMuted },
+
   resumen: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.md,
-    paddingHorizontal: spacing.md, paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md, paddingVertical: spacing.xs,
   },
-  total: { fontSize: 34, fontWeight: '800', color: colors.primary },
-  totalEtiqueta: { fontSize: 11, color: colors.textMuted },
-  salidasLinea: { flex: 1, fontSize: 12, color: colors.text },
+  total: { fontSize: 30, fontWeight: '800', color: colors.primary },
+  totalEtiqueta: { fontSize: 10, color: colors.textMuted },
+  salidaActual: { flex: 1, fontSize: 12, color: colors.textMuted },
+  salidaHint: { flex: 1, fontSize: 13, fontWeight: '800', color: colors.accent },
   avisoUbicacion: {
     fontSize: 11, color: '#8A5A12', backgroundColor: '#B7791F22', fontWeight: '600',
     paddingVertical: 4, paddingHorizontal: spacing.md,
@@ -54,27 +74,54 @@ export const styles = StyleSheet.create({
   },
   bannerFinTexto: { color: colors.surface, fontSize: 12, fontWeight: '700', textAlign: 'center' },
 
-  // Botones de tipo
-  scroll: { flex: 1 },
-  scrollContenido: { padding: spacing.md, paddingBottom: spacing.xl },
-  grupoTitulo: {
-    fontSize: 11, fontWeight: '700', color: colors.textMuted,
-    textTransform: 'uppercase', marginTop: spacing.sm, marginBottom: 6,
-  },
-  grilla: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  botonTipo: {
-    width: '48%', minHeight: 108, backgroundColor: colors.surface,
-    borderRadius: radius.md, borderWidth: 2, borderColor: colors.primary,
-    padding: spacing.sm, justifyContent: 'space-between',
-  },
-  botonTipoBloqueado: { opacity: 0.4 },
-  tipoCabecera: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  tipoCodigo: { fontSize: 12, fontWeight: '800', color: colors.accent },
-  tipoPie: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 6, marginTop: 4 },
-  tipoNombre: { flex: 1, fontSize: 13, fontWeight: '700', color: colors.text },
-  tipoConteo: { fontSize: 26, fontWeight: '800', color: colors.primary },
+  // Matriz: entradas fijas a la izquierda, tipos en el centro y salidas de cada entrada a la derecha
+  matrizScroll: { flex: 1 },
+  matrizFila: { flexDirection: 'row' },
+  matrizTipos: { flex: 1 },
 
-  // Pie: deshacer
+  esquina: {
+    justifyContent: 'flex-end', alignItems: 'center', paddingBottom: 6,
+    borderBottomWidth: 1, borderBottomColor: colors.border,
+  },
+  esquinaSalidas: { backgroundColor: colors.surface, borderLeftWidth: 1, borderLeftColor: colors.border },
+  esquinaTexto: { fontSize: 10, color: colors.textMuted, fontWeight: '700', textTransform: 'uppercase' },
+  entradaCab: {
+    paddingHorizontal: 4, justifyContent: 'center', alignItems: 'center',
+    borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface,
+  },
+  entradaLinea: { flexDirection: 'row', alignItems: 'baseline', gap: 5 },
+  entradaCodigo: { fontSize: 18, fontWeight: '800', color: colors.primary },
+  entradaTotal: { fontSize: 11, fontWeight: '700', color: colors.textMuted },
+  entradaNombre: { fontSize: 10, color: colors.text },
+  entradaSalida: { fontSize: 12, fontWeight: '800', color: colors.accent },
+  entradaSalidaHint: { fontSize: 10, fontWeight: '700', color: colors.accent },
+  entradaObs: { fontSize: 9, color: colors.primary, fontStyle: 'italic', maxWidth: ANCHO_ENTRADA - 6 },
+
+  cabeceraColumnas: { flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: colors.border },
+  colCab: { width: 72, alignItems: 'center', justifyContent: 'flex-end', paddingBottom: 4, paddingHorizontal: 2 },
+  colCabCodigo: { fontSize: 11, fontWeight: '800', marginTop: 1 },
+  colCabNombre: { fontSize: 9, color: colors.textMuted, textAlign: 'center' },
+  filaMatriz: {
+    flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: colors.border,
+  },
+
+  // Salidas de cada entrada, agrupadas por trayectoria
+  salidasFila: {
+    paddingHorizontal: 4, justifyContent: 'center', backgroundColor: colors.surface,
+    borderBottomWidth: 1, borderBottomColor: colors.border, borderLeftWidth: 1, borderLeftColor: colors.border,
+  },
+  salidasTitulo: { height: 16, lineHeight: 16, fontSize: 10, fontWeight: '700', color: colors.textMuted },
+  salidasChips: { flexDirection: 'row', flexWrap: 'wrap' },
+  chipSalida: {
+    width: 38, height: 36, margin: 2, borderRadius: radius.sm, borderWidth: 2, borderColor: colors.accent,
+    backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center',
+  },
+  chipSalidaActivo: { backgroundColor: colors.accent },
+  chipCodigo: { fontSize: 14, fontWeight: '800', color: colors.accent, lineHeight: 16 },
+  chipConteo: { fontSize: 10, fontWeight: '700', color: colors.textMuted, lineHeight: 12 },
+  chipTextoActivo: { color: colors.surface },
+
+  // Deshacer y último registro (en vertical van en el pie; en horizontal, en la barra superior)
   pie: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.md,
     backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.border, padding: spacing.md,
@@ -87,26 +134,4 @@ export const styles = StyleSheet.create({
   botonDeshacerDeshabilitado: { opacity: 0.35 },
   botonDeshacerTexto: { color: colors.danger, fontWeight: '800', fontSize: 14 },
   ultimoTexto: { flex: 1, fontSize: 12, color: colors.textMuted },
-
-  // Selector de salida
-  capa: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, justifyContent: 'flex-end' },
-  fondoCapa: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.45)' },
-  panelSalida: {
-    maxHeight: '80%', backgroundColor: colors.surface,
-    borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: spacing.lg,
-  },
-  panelIcono: { alignItems: 'center', marginBottom: 6 },
-  panelTitulo: { ...typography.label, fontSize: 16, color: colors.primary, textAlign: 'center' },
-  panelSub: { fontSize: 13, color: colors.textMuted, textAlign: 'center', marginBottom: spacing.md },
-  botonSalida: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    minHeight: 64, backgroundColor: colors.accent, borderRadius: radius.md,
-    paddingHorizontal: spacing.md, marginBottom: spacing.sm,
-  },
-  salidaNombre: { color: colors.surface, fontSize: 17, fontWeight: '800', flex: 1 },
-  salidaConteo: { color: colors.surface, fontSize: 20, fontWeight: '800' },
-  cancelar: {
-    textAlign: 'center', color: colors.textMuted, fontWeight: '700',
-    paddingVertical: spacing.md, fontSize: 14,
-  },
 });

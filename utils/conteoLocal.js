@@ -103,11 +103,65 @@ export function guardarSesion({ jornadaId, aforadorId, entrada, lat, lng, precis
   });
 }
 
+// Todas las sesiones del aforador en la jornada (una por entrada), de la más antigua a la más reciente
+export function getSesiones(jornadaId, aforadorId) {
+  return enCola(async () => {
+    const db = await abrir();
+    return db.getAllAsync(
+      'SELECT * FROM sesiones WHERE jornada_id = ? AND aforador_id = ? ORDER BY inicio',
+      [jornadaId, aforadorId]
+    );
+  });
+}
+
+// Inicia el conteo en todas las entradas del aforador a la vez: una sesión por entrada, con la misma ubicación
+export function guardarSesiones({ jornadaId, aforadorId, entradas, lat, lng, precision, verificada }) {
+  return enCola(async () => {
+    const db = await abrir();
+    const inicio = Date.now();
+    for (const entrada of entradas) {
+      await db.runAsync(
+        `INSERT OR REPLACE INTO sesiones
+          (jornada_id, aforador_id, entrada, inicio, lat, lng, precision_m, ubicacion_verificada, sincronizado)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+        [jornadaId, aforadorId, entrada, inicio, lat ?? null, lng ?? null, precision ?? null, verificada ? 1 : 0]
+      );
+    }
+    return inicio;
+  });
+}
+
+// Si se agregó una entrada después de iniciar, le crea su sesión copiando la más antigua (sin pedir GPS otra vez)
+export function completarSesiones(jornadaId, aforadorId, entradas) {
+  return enCola(async () => {
+    const db = await abrir();
+    const existentes = await db.getAllAsync(
+      'SELECT * FROM sesiones WHERE jornada_id = ? AND aforador_id = ? ORDER BY inicio',
+      [jornadaId, aforadorId]
+    );
+    if (existentes.length === 0) return 0;
+    const base = existentes[0];
+    const tiene = new Set(existentes.map((s) => s.entrada));
+    let creadas = 0;
+    for (const entrada of entradas) {
+      if (tiene.has(entrada)) continue;
+      await db.runAsync(
+        `INSERT INTO sesiones
+          (jornada_id, aforador_id, entrada, inicio, lat, lng, precision_m, ubicacion_verificada, sincronizado)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+        [jornadaId, aforadorId, entrada, base.inicio, base.lat, base.lng, base.precision_m, base.ubicacion_verificada]
+      );
+      creadas += 1;
+    }
+    return creadas;
+  });
+}
+
 /* ---------- Conteo ---------- */
 
 async function leerUltimo(db, jornadaId, aforadorId, trayectoriaIds) {
   const fila = await db.getFirstAsync(
-    `SELECT seq, tipo, salida, ts FROM registros
+    `SELECT seq, trayectoria_id, tipo, salida, ts FROM registros
      WHERE jornada_id = ? AND aforador_id = ? AND anulado = 0
        AND trayectoria_id IN (${marcas(trayectoriaIds)})
      ORDER BY seq DESC LIMIT 1`,
@@ -116,7 +170,8 @@ async function leerUltimo(db, jornadaId, aforadorId, trayectoriaIds) {
   return fila ?? null;
 }
 
-// Carga lo ya contado de estas trayectorias y deja listo el número del siguiente registro
+// Carga lo ya contado de estas trayectorias y deja listo el número del siguiente registro.
+// Los conteos se devuelven con la clave "trayectoriaId|tipo|salida".
 export function cargarEstado(jornadaId, aforadorId, trayectoriaIds) {
   return enCola(async () => {
     const db = await abrir();
@@ -128,15 +183,15 @@ export function cargarEstado(jornadaId, aforadorId, trayectoriaIds) {
     ultimoSeq[k] = Math.max(ultimoSeq[k] ?? 0, maximo?.m ?? 0);
 
     const filas = await db.getAllAsync(
-      `SELECT tipo, salida, COUNT(*) AS n FROM registros
+      `SELECT trayectoria_id, tipo, salida, COUNT(*) AS n FROM registros
        WHERE jornada_id = ? AND aforador_id = ? AND anulado = 0
          AND trayectoria_id IN (${marcas(trayectoriaIds)})
-       GROUP BY tipo, salida`,
+       GROUP BY trayectoria_id, tipo, salida`,
       [jornadaId, aforadorId, ...trayectoriaIds]
     );
     const conteos = {};
     filas.forEach((f) => {
-      conteos[`${f.tipo}|${f.salida}`] = f.n;
+      conteos[`${f.trayectoria_id}|${f.tipo}|${f.salida}`] = f.n;
     });
 
     return { conteos, ultimo: await leerUltimo(db, jornadaId, aforadorId, trayectoriaIds) };

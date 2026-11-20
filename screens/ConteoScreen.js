@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
-  View, Text, TouchableOpacity, Pressable, ScrollView, ActivityIndicator, Alert,
+  View, Text, TouchableOpacity, Pressable, ScrollView, ActivityIndicator, Alert, useWindowDimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -10,51 +10,34 @@ import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import NetInfo from '@react-native-community/netinfo';
 import { getJornadaPorId } from '../utils/jornadas';
 import {
-  cargarEstado, getSesion, guardarSesion, registrar, anularUltimo, contarPendientes,
+  cargarEstado, getSesiones, guardarSesiones, completarSesiones, registrar, anularUltimo, contarPendientes,
 } from '../utils/conteoLocal';
 import { sincronizar, hayInternet } from '../utils/conteoSync';
+import {
+  armarMatriz, salidasIniciales, altoFila, trayectoriaDeCelda, conteoDeCelda, totalesDe, claveConteo,
+} from '../utils/conteoMatriz';
 import { conTiempo } from '../utils/promesas';
 import { formatoDuracion, formatoHora } from '../utils/fechas';
-import {
-  nombreAcceso, ordenAcceso, salidasDe, tituloTrayectoria, textoSalidas,
-} from '../constants/rilsa';
+import { nombreAcceso, tituloTrayectoria, textoSalidas } from '../constants/rilsa';
+import { colorDeTipo } from '../constants/iconosTipos';
 import IconoTipo from '../components/IconoTipo';
+import CeldaConteo from '../components/CeldaConteo';
 import useAhora from '../hooks/useAhora';
-import { styles } from './ConteoScreen.styles';
+import { styles, ANCHO_ENTRADA, ALTO_CABECERA, ANCHO_SALIDAS } from './ConteoScreen.styles';
 import { colors, spacing } from '../styles/theme';
 
 export default function ConteoScreen({ route }) {
-  const { aforador, jornada, interseccion, entrada, tareas, catalogo } = route.params;
+  const { aforador, jornada, interseccion, tareas, catalogo } = route.params;
   const ahora = useAhora();
   // Espacio que ocupa la barra del sistema (botones o línea de gestos) en la parte de abajo
   const insets = useSafeAreaInsets();
+  // Con el teléfono girado se usa una distribución más compacta (sin pie, todo en una barra superior)
+  const { width, height } = useWindowDimensions();
+  const horizontal = width > height;
 
-  const trayectoriaIds = useMemo(() => tareas.map((t) => t.trayectoria.id), [tareas]);
-
-  // Para cada tipo asignado: por qué salidas puede salir y a qué trayectoria pertenece cada salida
-  const { tipos, salidasPorTipo } = useMemo(() => {
-    const mapa = {};
-    tareas.forEach(({ asignacion, trayectoria }) => {
-      (asignacion.tiposAsignados || []).forEach((tipo) => {
-        if (!mapa[tipo]) mapa[tipo] = {};
-        salidasDe(trayectoria).forEach((salida) => {
-          if (!mapa[tipo][salida]) mapa[tipo][salida] = trayectoria.id;
-        });
-      });
-    });
-    const porTipo = {};
-    Object.keys(mapa).forEach((tipo) => {
-      porTipo[tipo] = Object.keys(mapa[tipo])
-        .sort((a, b) => ordenAcceso(a) - ordenAcceso(b))
-        .map((salida) => ({ salida, trayectoriaId: mapa[tipo][salida] }));
-    });
-    return {
-      tipos: catalogo.filter((t) => porTipo[t.codigo]?.length > 0),
-      salidasPorTipo: porTipo,
-    };
-  }, [tareas, catalogo]);
-
-  const grupos = useMemo(() => [...new Set(tipos.map((t) => t.grupo))], [tipos]);
+  // Todas las entradas del aforador en una sola matriz: filas = entradas, columnas = tipos
+  const matriz = useMemo(() => armarMatriz(tareas, catalogo), [tareas, catalogo]);
+  const entradasCodigos = useMemo(() => matriz.entradas.map((e) => e.codigo), [matriz]);
 
   const nombreTipo = (codigo) => catalogo.find((t) => t.codigo === codigo)?.nombre ?? codigo;
 
@@ -64,7 +47,8 @@ export default function ConteoScreen({ route }) {
   const [iniciando, setIniciando] = useState(false);
   const [conteos, setConteos] = useState({});
   const [ultimo, setUltimo] = useState(null);
-  const [pendienteTipo, setPendienteTipo] = useState(null);
+  // Salida elegida en cada entrada: { N: 'S', E: null, ... }. Cada entrada recuerda la suya.
+  const [salidas, setSalidas] = useState(() => salidasIniciales(matriz));
   const [sync, setSync] = useState({ estado: 'ok', pendientes: 0, mensaje: null });
   const [sincronizandoManual, setSincronizandoManual] = useState(false);
   const [inicioMs, setInicioMs] = useState(jornada.fechaInicio.toMillis());
@@ -73,25 +57,42 @@ export default function ConteoScreen({ route }) {
 
   const inicioRef = useRef(inicioMs);
   const finRef = useRef(finMs);
+  const sesionRef = useRef(sesion);
+  const salidasRef = useRef(salidas);
+  const matrizRef = useRef(matriz);
   const montado = useRef(true);
   const deshaciendo = useRef(false);
   inicioRef.current = inicioMs;
   finRef.current = finMs;
+  sesionRef.current = sesion;
+  salidasRef.current = salidas;
+  matrizRef.current = matriz;
 
   /* ---------- Carga inicial ---------- */
   useEffect(() => {
     montado.current = true;
     (async () => {
       try {
-        const [estado, ses] = await Promise.all([
-          cargarEstado(jornada.id, aforador.id, trayectoriaIds),
-          getSesion(jornada.id, aforador.id, entrada),
+        const [estado, sesiones] = await Promise.all([
+          cargarEstado(jornada.id, aforador.id, matriz.trayectoriaIds),
+          getSesiones(jornada.id, aforador.id),
         ]);
+        // Si se agregó una entrada después de iniciar, se le crea su sesión con la ubicación ya tomada
+        if (sesiones.length > 0 && entradasCodigos.some((c) => !sesiones.some((s) => s.entrada === c))) {
+          await completarSesiones(jornada.id, aforador.id, entradasCodigos);
+        }
         const p = await contarPendientes(jornada.id, aforador.id);
         if (!montado.current) return;
         setConteos(estado.conteos);
         setUltimo(estado.ultimo);
-        setSesion(ses);
+        setSesion(
+          sesiones.length > 0
+            ? {
+                inicio: sesiones[0].inicio,
+                ubicacion_verificada: sesiones.every((s) => s.ubicacion_verificada === 1) ? 1 : 0,
+              }
+            : null
+        );
         setSync((s) => ({ ...s, pendientes: p }));
       } catch (error) {
         if (montado.current) setErrorCarga(error.message);
@@ -190,16 +191,16 @@ export default function ConteoScreen({ route }) {
   /* ---------- Inicio con ubicación ---------- */
   const comenzar = async (ubic) => {
     try {
-      await guardarSesion({
+      const inicio = await guardarSesiones({
         jornadaId: jornada.id,
         aforadorId: aforador.id,
-        entrada,
+        entradas: entradasCodigos,
         lat: ubic?.lat,
         lng: ubic?.lng,
         precision: ubic?.precision,
         verificada: !!ubic,
       });
-      setSesion({ inicio: Date.now(), ubicacion_verificada: ubic ? 1 : 0 });
+      setSesion({ inicio, ubicacion_verificada: ubic ? 1 : 0 });
       ejecutarSync();
     } catch (error) {
       Alert.alert('Error', 'No se pudo iniciar el conteo: ' + error.message);
@@ -239,17 +240,18 @@ export default function ConteoScreen({ route }) {
   };
 
   /* ---------- Conteo ---------- */
-  const puedeContar = () => {
+  // Un toque en una celda = un vehículo de esa entrada y ese tipo hacia la salida elegida.
+  // Es estable (no cambia entre dibujos) para que las celdas memoizadas no se redibujen.
+  const tocarCelda = useCallback((entrada, tipo) => {
     const t = Date.now();
-    return !!sesion && t >= inicioRef.current && t < finRef.current;
-  };
-
-  const registrarVehiculo = (tipo, { salida, trayectoriaId }) => {
-    if (!puedeContar()) {
+    if (!sesionRef.current || t < inicioRef.current || t >= finRef.current) {
       Alert.alert('Jornada finalizada', 'El tiempo de la jornada terminó: ya no se pueden registrar más vehículos.');
       return;
     }
-    const ts = Date.now();
+    const salidaElegida = salidasRef.current[entrada];
+    const trayectoriaId = trayectoriaDeCelda(matrizRef.current, entrada, tipo, salidaElegida);
+    if (!trayectoriaId) return; // celda que no aplica o salida sin elegir
+
     let resultado;
     try {
       resultado = registrar({
@@ -257,8 +259,8 @@ export default function ConteoScreen({ route }) {
         aforadorId: aforador.id,
         trayectoriaId,
         tipo,
-        salida,
-        ts,
+        salida: salidaElegida,
+        ts: t,
       });
     } catch (error) {
       Alert.alert('Error', error.message);
@@ -269,48 +271,35 @@ export default function ConteoScreen({ route }) {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     } catch (e) {}
 
-    const k = `${tipo}|${salida}`;
+    const k = claveConteo(trayectoriaId, tipo, salidaElegida);
     setConteos((prev) => ({ ...prev, [k]: (prev[k] || 0) + 1 }));
-    setUltimo({ seq: resultado.seq, tipo, salida, ts });
+    setUltimo({ seq: resultado.seq, trayectoria_id: trayectoriaId, tipo, salida: salidaElegida, ts: t });
     setSync((s) => ({ ...s, pendientes: s.pendientes + 1 }));
 
     resultado.guardado.catch(async (error) => {
       // Si no se pudo guardar en el teléfono, se vuelve a leer lo realmente guardado
       Alert.alert('No se pudo guardar el último registro', error.message);
       try {
-        const estado = await cargarEstado(jornada.id, aforador.id, trayectoriaIds);
+        const estado = await cargarEstado(jornada.id, aforador.id, matrizRef.current.trayectoriaIds);
         if (montado.current) {
           setConteos(estado.conteos);
           setUltimo(estado.ultimo);
         }
       } catch (e) {}
     });
-  };
-
-  const alTocarTipo = (tipo) => {
-    if (!puedeContar()) return;
-    const opciones = salidasPorTipo[tipo] || [];
-    if (opciones.length === 0) return;
-    if (opciones.length === 1) {
-      registrarVehiculo(tipo, opciones[0]); // una sola salida posible: un solo toque
-      return;
-    }
-    setPendienteTipo(tipo);
-  };
-
-  const alElegirSalida = (opcion) => {
-    const tipo = pendienteTipo;
-    setPendienteTipo(null);
-    if (tipo) registrarVehiculo(tipo, opcion);
-  };
+  }, []);
 
   const deshacer = async () => {
     if (finalizada || deshaciendo.current) return;
     deshaciendo.current = true;
     try {
-      const r = await anularUltimo({ jornadaId: jornada.id, aforadorId: aforador.id, trayectoriaIds });
+      const r = await anularUltimo({
+        jornadaId: jornada.id,
+        aforadorId: aforador.id,
+        trayectoriaIds: matriz.trayectoriaIds,
+      });
       if (!r) return;
-      const k = `${r.anulado.tipo}|${r.anulado.salida}`;
+      const k = claveConteo(r.anulado.trayectoria_id, r.anulado.tipo, r.anulado.salida);
       setConteos((prev) => ({ ...prev, [k]: Math.max(0, (prev[k] || 0) - 1) }));
       setUltimo(r.ultimo);
       const p = await contarPendientes(jornada.id, aforador.id);
@@ -322,26 +311,18 @@ export default function ConteoScreen({ route }) {
     }
   };
 
-  /* ---------- Totales ---------- */
-  const totales = useMemo(() => {
-    let total = 0;
-    const porTipo = {};
-    const porSalida = {};
-    Object.keys(conteos).forEach((k) => {
-      const [tipo, salida] = k.split('|');
-      const n = conteos[k];
-      total += n;
-      porTipo[tipo] = (porTipo[tipo] || 0) + n;
-      porSalida[salida] = (porSalida[salida] || 0) + n;
-    });
-    return { total, porTipo, porSalida };
-  }, [conteos]);
+  const verObservacion = (entrada) => {
+    Alert.alert(`Entra por ${nombreAcceso(entrada.codigo)} (${entrada.codigo})`, entrada.observacion);
+  };
 
-  const salidasTodas = useMemo(() => {
-    const set = new Set();
-    Object.values(salidasPorTipo).forEach((lista) => lista.forEach((o) => set.add(o.salida)));
-    return [...set].sort((a, b) => ordenAcceso(a) - ordenAcceso(b));
-  }, [salidasPorTipo]);
+  /* ---------- Totales ---------- */
+  const totales = useMemo(() => totalesDe(conteos, matriz), [conteos, matriz]);
+  // Cada fila de entrada tiene la altura que necesitan sus salidas (mínimo una fila normal)
+  const altos = useMemo(() => {
+    const m = {};
+    matriz.entradas.forEach((e) => { m[e.codigo] = altoFila(e); });
+    return m;
+  }, [matriz]);
 
   /* ---------- Pantallas ---------- */
   if (cargando) {
@@ -360,10 +341,10 @@ export default function ConteoScreen({ route }) {
     );
   }
 
-  if (tipos.length === 0) {
+  if (matriz.columnas.length === 0) {
     return (
       <View style={styles.centrado}>
-        <Text style={styles.textoCentro}>No tienes tipos de vehículo asignados para esta entrada.</Text>
+        <Text style={styles.textoCentro}>No tienes tipos de vehículo asignados para esta jornada.</Text>
       </View>
     );
   }
@@ -389,14 +370,22 @@ export default function ConteoScreen({ route }) {
       );
     }
     return (
-      <View style={styles.centrado}>
+      <ScrollView contentContainerStyle={styles.inicioContenido} style={styles.raiz}>
         <Ionicons name="location-outline" size={44} color={colors.primary} />
         <Text style={styles.tituloInicio}>{interseccion.nombre}</Text>
-        <Text style={styles.textoInicio}>Entra por {nombreAcceso(entrada)} ({entrada})</Text>
-        {tareas.map((t) => (
-          <Text key={t.trayectoria.id} style={styles.trayItem}>
-            {tituloTrayectoria(t.trayectoria)}: sale por {textoSalidas(t.trayectoria)}
-          </Text>
+        {matriz.entradas.map((e) => (
+          <View key={e.codigo} style={styles.inicioEntrada}>
+            <Text style={styles.textoInicio}>Entra por {nombreAcceso(e.codigo)} ({e.codigo})</Text>
+            {tareas
+              .filter((t) => t.trayectoria.origenCodigo === e.codigo)
+              .sort((a, b) => (a.trayectoria.numero ?? 0) - (b.trayectoria.numero ?? 0))
+              .map((t) => (
+                <Text key={t.trayectoria.id} style={styles.trayItem}>
+                  {tituloTrayectoria(t.trayectoria)}: sale por {textoSalidas(t.trayectoria)}
+                </Text>
+              ))}
+            {!!e.observacion && <Text style={styles.inicioObservacion}>Observación: {e.observacion}</Text>}
+          </View>
         ))}
         <Text style={styles.notaInicio}>
           Al iniciar, la app registra tu ubicación para dejar constancia de dónde se hace el conteo.
@@ -409,12 +398,14 @@ export default function ConteoScreen({ route }) {
             <Text style={styles.botonIniciarTexto}>Iniciar conteo</Text>
           </TouchableOpacity>
         )}
-      </View>
+      </ScrollView>
     );
   }
 
   const restanteMin = Math.max(1, Math.ceil((finMs - ahora.getTime()) / 60000));
-  const tipoPendiente = pendienteTipo ? tipos.find((t) => t.codigo === pendienteTipo) : null;
+  const entradaUltimo = ultimo ? matriz.entradaPorTrayectoria[ultimo.trayectoria_id] : null;
+  const faltaSalida = matriz.entradas.some((e) => !salidas[e.codigo]);
+  const sinDeshacer = !ultimo || finalizada;
 
   let colorSync = '#2E8B57';
   let textoSync = 'Sincronizado';
@@ -433,30 +424,68 @@ export default function ConteoScreen({ route }) {
     iconoSync = 'cloud-upload-outline';
   }
 
+  const tiempoTexto = finalizada
+    ? 'Jornada finalizada'
+    : `Quedan ${formatoDuracion(restanteMin)} · termina a las ${formatoHora(new Date(finMs))}`;
+  const ultimoTexto = ultimo
+    ? `Último: ${nombreTipo(ultimo.tipo)} · ${
+        entradaUltimo ? `${nombreAcceso(entradaUltimo)} → ` : ''
+      }${nombreAcceso(ultimo.salida)} · ${new Date(ultimo.ts).toLocaleTimeString('es-CO')}`
+    : 'Aún no hay registros';
+
+  const badgeSync = (
+    <TouchableOpacity style={[styles.badgeSync, { backgroundColor: colorSync + '22' }]} onPress={alTocarSync}>
+      {sincronizandoManual ? (
+        <ActivityIndicator size="small" color={colorSync} />
+      ) : (
+        <Ionicons name={iconoSync} size={14} color={colorSync} />
+      )}
+      <Text style={[styles.badgeSyncTexto, { color: colorSync }]}>{textoSync}</Text>
+    </TouchableOpacity>
+  );
+
+  const botonDeshacer = (
+    <TouchableOpacity
+      style={[styles.botonDeshacer, sinDeshacer && styles.botonDeshacerDeshabilitado]}
+      disabled={sinDeshacer}
+      onPress={deshacer}
+    >
+      <Ionicons name="arrow-undo-outline" size={18} color={colors.danger} />
+      <Text style={styles.botonDeshacerTexto}>Deshacer</Text>
+    </TouchableOpacity>
+  );
+
   return (
-    <View style={styles.raiz}>
-      <View style={styles.cabecera}>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.titulo}>{interseccion.nombre}</Text>
-          <Text style={styles.subtituloCab}>Entra por {nombreAcceso(entrada)} ({entrada})</Text>
-          <Text style={styles.tiempo}>
-            {finalizada
-              ? 'Jornada finalizada'
-              : `Quedan ${formatoDuracion(restanteMin)} · termina a las ${formatoHora(new Date(finMs))}`}
+    <View style={[styles.raiz, horizontal && { paddingLeft: insets.left, paddingRight: insets.right }]}>
+      {horizontal ? (
+        // Giro horizontal: una sola barra delgada arriba, para dejarle el alto a la matriz
+        <View style={styles.barraHorizontal}>
+          <View style={styles.barraTitulo}>
+            <Text style={styles.titulo} numberOfLines={1}>{interseccion.nombre}</Text>
+            <Text style={styles.tiempo} numberOfLines={1}>{tiempoTexto}</Text>
+          </View>
+          <View style={styles.barraTotal}>
+            <Text style={styles.totalCompacto}>{totales.total}</Text>
+            <Text style={styles.totalEtiqueta}>vehículos</Text>
+          </View>
+          <Text style={styles.barraUltimo} numberOfLines={2}>
+            {faltaSalida && !finalizada ? 'Elige la salida de cada entrada →' : ultimoTexto}
           </Text>
+          {badgeSync}
+          {botonDeshacer}
         </View>
-        <TouchableOpacity
-          style={[styles.badgeSync, { backgroundColor: colorSync + '22' }]}
-          onPress={alTocarSync}
-        >
-          {sincronizandoManual ? (
-            <ActivityIndicator size="small" color={colorSync} />
-          ) : (
-            <Ionicons name={iconoSync} size={14} color={colorSync} />
-          )}
-          <Text style={[styles.badgeSyncTexto, { color: colorSync }]}>{textoSync}</Text>
-        </TouchableOpacity>
-      </View>
+      ) : (
+        <View style={styles.cabecera}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.titulo}>{interseccion.nombre}</Text>
+            <Text style={styles.subtituloCab}>
+              {matriz.entradas.length === 1 ? 'Entrada' : 'Entradas'}: {entradasCodigos.join(', ')}
+            </Text>
+            <Text style={styles.tiempo}>{tiempoTexto}</Text>
+          </View>
+          {badgeSync}
+        </View>
+      )}
 
       {finalizada && (
         <View style={styles.bannerFin}>
@@ -470,94 +499,132 @@ export default function ConteoScreen({ route }) {
         <Text style={styles.avisoUbicacion}>Ubicación no verificada</Text>
       )}
 
-      <View style={styles.resumen}>
-        <View>
-          <Text style={styles.total}>{totales.total}</Text>
-          <Text style={styles.totalEtiqueta}>vehículos</Text>
-        </View>
-        <Text style={styles.salidasLinea}>
-          {salidasTodas.map((s) => `${nombreAcceso(s)} ${totales.porSalida[s] || 0}`).join('  ·  ')}
-        </Text>
-      </View>
-
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContenido}>
-        {grupos.map((grupo) => (
-          <View key={grupo}>
-            <Text style={styles.grupoTitulo}>{grupo}</Text>
-            <View style={styles.grilla}>
-              {tipos
-                .filter((t) => t.grupo === grupo)
-                .map((t) => (
-                  <TouchableOpacity
-                    key={t.codigo}
-                    style={[styles.botonTipo, finalizada && styles.botonTipoBloqueado]}
-                    activeOpacity={0.6}
-                    disabled={finalizada}
-                    onPress={() => alTocarTipo(t.codigo)}
-                  >
-                    <View style={styles.tipoCabecera}>
-                      <IconoTipo codigo={t.codigo} grupo={t.grupo} tamano={26} />
-                      <Text style={styles.tipoCodigo}>{t.codigo}</Text>
-                    </View>
-                    <View style={styles.tipoPie}>
-                      <Text style={styles.tipoNombre} numberOfLines={2}>{t.nombre}</Text>
-                      <Text style={styles.tipoConteo}>{totales.porTipo[t.codigo] || 0}</Text>
-                    </View>
-                  </TouchableOpacity>
-                ))}
-            </View>
+      {!horizontal && (
+        <View style={styles.resumen}>
+          <View>
+            <Text style={styles.total}>{totales.total}</Text>
+            <Text style={styles.totalEtiqueta}>vehículos</Text>
           </View>
-        ))}
+          <Text style={faltaSalida && !finalizada ? styles.salidaHint : styles.salidaActual}>
+            {faltaSalida && !finalizada
+              ? 'Elige la salida de cada entrada →'
+              : 'Toca una celda para contar un vehículo'}
+          </Text>
+        </View>
+      )}
+
+      {/* Tres partes alineadas fila por fila: entradas (fijas), tipos (se desplazan) y salidas de cada entrada */}
+      <ScrollView style={styles.matrizScroll}>
+        <View style={styles.matrizFila}>
+          <View style={{ width: ANCHO_ENTRADA }}>
+            <View style={[styles.esquina, { height: ALTO_CABECERA }]}>
+              <Text style={styles.esquinaTexto}>Entra por</Text>
+            </View>
+            {matriz.entradas.map((e) => {
+              const elegida = salidas[e.codigo];
+              return (
+                <Pressable
+                  key={e.codigo}
+                  style={[styles.entradaCab, { height: altos[e.codigo] }]}
+                  disabled={!e.observacion}
+                  onPress={() => verObservacion(e)}
+                >
+                  <View style={styles.entradaLinea}>
+                    <Text style={styles.entradaCodigo}>{e.codigo}</Text>
+                    <Text style={styles.entradaTotal}>{totales.porEntrada[e.codigo] || 0}</Text>
+                  </View>
+                  <Text style={styles.entradaNombre} numberOfLines={1}>{nombreAcceso(e.codigo)}</Text>
+                  {elegida ? (
+                    <Text style={styles.entradaSalida}>→ {elegida}</Text>
+                  ) : (
+                    <Text style={styles.entradaSalidaHint}>Elige salida</Text>
+                  )}
+                  {!!e.observacion && (
+                    <Text style={styles.entradaObs} numberOfLines={1}>ⓘ {e.observacion}</Text>
+                  )}
+                </Pressable>
+              );
+            })}
+          </View>
+
+          <ScrollView horizontal showsHorizontalScrollIndicator style={styles.matrizTipos}>
+            <View>
+              <View style={[styles.cabeceraColumnas, { height: ALTO_CABECERA }]}>
+                {matriz.columnas.map((t) => (
+                  <View key={t.codigo} style={styles.colCab}>
+                    <IconoTipo codigo={t.codigo} grupo={t.grupo} tamano={18} />
+                    <Text style={[styles.colCabCodigo, { color: colorDeTipo(t.codigo, t.grupo) }]}>{t.codigo}</Text>
+                    <Text style={styles.colCabNombre} numberOfLines={2}>
+                      {t.nivel === 'categoria' && t.codigo !== 'OTR' ? `${t.nombre} · general` : t.nombre}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+              {matriz.entradas.map((e) => (
+                <View key={e.codigo} style={[styles.filaMatriz, { height: altos[e.codigo] }]}>
+                  {matriz.columnas.map((t) => {
+                    const aplica = !!trayectoriaDeCelda(matriz, e.codigo, t.codigo, salidas[e.codigo]);
+                    return (
+                      <CeldaConteo
+                        key={t.codigo}
+                        entrada={e.codigo}
+                        tipo={t.codigo}
+                        color={colorDeTipo(t.codigo, t.grupo)}
+                        n={aplica ? conteoDeCelda(conteos, matriz, e.codigo, t.codigo, salidas[e.codigo]) : 0}
+                        activa={aplica}
+                        bloqueada={finalizada}
+                        onPress={tocarCelda}
+                      />
+                    );
+                  })}
+                </View>
+              ))}
+            </View>
+          </ScrollView>
+
+          <View style={{ width: ANCHO_SALIDAS }}>
+            <View style={[styles.esquina, styles.esquinaSalidas, { height: ALTO_CABECERA }]}>
+              <Text style={styles.esquinaTexto}>Sale por</Text>
+            </View>
+            {matriz.entradas.map((e) => (
+              <View key={e.codigo} style={[styles.salidasFila, { height: altos[e.codigo] }]}>
+                {e.trayectorias.map((tr) => (
+                  <View key={tr.id}>
+                    <Text style={styles.salidasTitulo} numberOfLines={1}>{tr.titulo}</Text>
+                    <View style={styles.salidasChips}>
+                      {tr.salidas.map((s) => {
+                        const activa = salidas[e.codigo] === s;
+                        const retorno = s === e.codigo;
+                        return (
+                          <Pressable
+                            key={s}
+                            accessibilityRole="button"
+                            accessibilityLabel={`${tr.titulo}: salida ${nombreAcceso(s)}${retorno ? ' (retorno)' : ''}`}
+                            style={[styles.chipSalida, activa && styles.chipSalidaActivo]}
+                            onPress={() => setSalidas((prev) => ({ ...prev, [e.codigo]: s }))}
+                          >
+                            <Text style={[styles.chipCodigo, activa && styles.chipTextoActivo]}>
+                              {s}{retorno ? '↩' : ''}
+                            </Text>
+                            <Text style={[styles.chipConteo, activa && styles.chipTextoActivo]}>
+                              {totales.porEntradaSalida[`${e.codigo}|${s}`] || 0}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </View>
+                ))}
+              </View>
+            ))}
+          </View>
+        </View>
       </ScrollView>
 
-      <View style={[styles.pie, { paddingBottom: spacing.md + insets.bottom }]}>
-        <TouchableOpacity
-          style={[styles.botonDeshacer, (!ultimo || finalizada) && styles.botonDeshacerDeshabilitado]}
-          disabled={!ultimo || finalizada}
-          onPress={deshacer}
-        >
-          <Ionicons name="arrow-undo-outline" size={18} color={colors.danger} />
-          <Text style={styles.botonDeshacerTexto}>Deshacer</Text>
-        </TouchableOpacity>
-        <Text style={styles.ultimoTexto} numberOfLines={2}>
-          {ultimo
-            ? `Último: ${nombreTipo(ultimo.tipo)} → ${nombreAcceso(ultimo.salida)} · ${new Date(
-                ultimo.ts
-              ).toLocaleTimeString('es-CO')}`
-            : 'Aún no hay registros'}
-        </Text>
-      </View>
-
-      {pendienteTipo && (
-        <View style={styles.capa}>
-          <Pressable style={styles.fondoCapa} onPress={() => setPendienteTipo(null)} />
-          <View style={[styles.panelSalida, { paddingBottom: spacing.lg + insets.bottom }]}>
-            {tipoPendiente && (
-              <View style={styles.panelIcono}>
-                <IconoTipo codigo={tipoPendiente.codigo} grupo={tipoPendiente.grupo} tamano={30} />
-              </View>
-            )}
-            <Text style={styles.panelTitulo}>¿Por dónde salió?</Text>
-            <Text style={styles.panelSub}>{nombreTipo(pendienteTipo)}</Text>
-            <ScrollView>
-              {salidasPorTipo[pendienteTipo].map((o) => (
-                <TouchableOpacity
-                  key={o.salida}
-                  style={styles.botonSalida}
-                  activeOpacity={0.7}
-                  onPress={() => alElegirSalida(o)}
-                >
-                  <Text style={styles.salidaNombre}>
-                    {nombreAcceso(o.salida)} ({o.salida}){o.salida === entrada ? ' · retorno' : ''}
-                  </Text>
-                  <Text style={styles.salidaConteo}>{conteos[`${pendienteTipo}|${o.salida}`] || 0}</Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-            <TouchableOpacity onPress={() => setPendienteTipo(null)}>
-              <Text style={styles.cancelar}>Cancelar</Text>
-            </TouchableOpacity>
-          </View>
+      {!horizontal && (
+        <View style={[styles.pie, { paddingBottom: spacing.md + insets.bottom }]}>
+          {botonDeshacer}
+          <Text style={styles.ultimoTexto} numberOfLines={2}>{ultimoTexto}</Text>
         </View>
       )}
     </View>

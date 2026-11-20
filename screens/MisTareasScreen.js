@@ -1,5 +1,5 @@
 import { useState, useCallback, useLayoutEffect } from 'react';
-import { View, Text, FlatList, TouchableOpacity, ActivityIndicator, Alert } from 'react-native';
+import { View, Text, FlatList, TouchableOpacity, ActivityIndicator, Alert, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { getMisTareas } from '../utils/asignaciones';
@@ -8,7 +8,8 @@ import { estadoJornada } from '../utils/jornadas';
 import { formatoRango, formatoFecha, formatoHora } from '../utils/fechas';
 import { contarPendientesAforador } from '../utils/conteoLocal';
 import { sincronizarTodo } from '../utils/conteoSync';
-import { nombreAcceso, tituloTrayectoria, textoSalidas } from '../constants/rilsa';
+import { nombreAcceso, ordenAcceso, tituloTrayectoria, textoSalidas } from '../constants/rilsa';
+import { etiquetaTipo } from '../utils/tipologia';
 import BotonCerrarSesion from '../components/BotonCerrarSesion';
 import useAhora from '../hooks/useAhora';
 import { styles } from './MisTareasScreen.styles';
@@ -19,29 +20,33 @@ const ESTADOS = {
   activa: { texto: 'En curso', color: '#2E8B57' },
 };
 
-// El aforador está parado en una entrada: sus trayectorias de esa entrada se cuentan en una sola pantalla
+// Una tarjeta por jornada: todas las entradas y trayectorias del aforador se cuentan en una sola pantalla
 function agrupar(tareas) {
   const mapa = {};
   tareas.forEach((t) => {
-    const k = `${t.jornada.id}|${t.trayectoria.origenCodigo}`;
+    const k = t.jornada.id;
     if (!mapa[k]) {
-      mapa[k] = {
-        clave: k,
-        jornada: t.jornada,
-        interseccion: t.interseccion,
-        entrada: t.trayectoria.origenCodigo,
-        tareas: [],
-      };
+      mapa[k] = { clave: k, jornada: t.jornada, interseccion: t.interseccion, tareas: [] };
     }
     mapa[k].tareas.push({ asignacion: t.asignacion, trayectoria: t.trayectoria });
   });
   return Object.values(mapa)
     .map((g) => ({
       ...g,
-      tareas: g.tareas.sort((a, b) => (a.trayectoria.numero ?? 0) - (b.trayectoria.numero ?? 0)),
+      tareas: g.tareas.sort(
+        (a, b) =>
+          ordenAcceso(a.trayectoria.origenCodigo) - ordenAcceso(b.trayectoria.origenCodigo) ||
+          (a.trayectoria.numero ?? 0) - (b.trayectoria.numero ?? 0)
+      ),
     }))
     .sort((a, b) => a.jornada.fechaInicio.toMillis() - b.jornada.fechaInicio.toMillis());
 }
+
+// Estilos propios de las entradas y la observación (el resto vive en MisTareasScreen.styles.js)
+const extra = StyleSheet.create({
+  entradaTitulo: { fontSize: 13, fontWeight: '700', color: colors.text },
+  observacion: { fontSize: 12, color: colors.primary, fontStyle: 'italic', marginTop: 2 },
+});
 
 export default function MisTareasScreen({ route, navigation }) {
   const { aforador } = route.params;
@@ -101,9 +106,9 @@ export default function MisTareasScreen({ route, navigation }) {
     }
   };
 
-  const etiquetaTipo = (codigo) => {
+  const etiquetaDeCodigo = (codigo) => {
     const t = catalogo.find((x) => x.codigo === codigo);
-    return t ? `${t.nombre} (${t.codigo})` : codigo;
+    return t ? etiquetaTipo(t) : codigo;
   };
 
   // El estado se recalcula con el reloj: una tarea programada pasa a "En curso" sola
@@ -119,7 +124,6 @@ export default function MisTareasScreen({ route, navigation }) {
       aforador,
       jornada: g.jornada,
       interseccion: g.interseccion,
-      entrada: g.entrada,
       tareas: g.tareas,
       catalogo,
     });
@@ -132,21 +136,29 @@ export default function MisTareasScreen({ route, navigation }) {
       <TouchableOpacity style={styles.tarjeta} onPress={() => abrirGrupo(g, estado)}>
         <Text style={styles.interseccionNombre}>{g.interseccion.nombre}</Text>
 
-        <View style={styles.fila}>
-          <Ionicons name="navigate-outline" size={14} color={colors.textMuted} />
-          <Text style={styles.filaTexto}>Entra por {nombreAcceso(g.entrada)} ({g.entrada})</Text>
-        </View>
-
-        {g.tareas.map((t) => {
+        {g.tareas.map((t, i) => {
           const tipos = t.asignacion.tiposAsignados || [];
+          const entrada = t.trayectoria.origenCodigo;
+          const primeraDeLaEntrada = i === 0 || g.tareas[i - 1].trayectoria.origenCodigo !== entrada;
           return (
-            <View key={t.trayectoria.id} style={styles.bloqueTray}>
-              <Text style={styles.trayTitulo}>
-                {tituloTrayectoria(t.trayectoria)}: sale por {textoSalidas(t.trayectoria)}
-              </Text>
-              <Text style={styles.trayTipos}>
-                {tipos.length ? tipos.map(etiquetaTipo).join(', ') : 'Sin tipos definidos'}
-              </Text>
+            <View key={t.trayectoria.id}>
+              {primeraDeLaEntrada && (
+                <View style={styles.fila}>
+                  <Ionicons name="navigate-outline" size={14} color={colors.textMuted} />
+                  <Text style={extra.entradaTitulo}>Entra por {nombreAcceso(entrada)} ({entrada})</Text>
+                </View>
+              )}
+              <View style={styles.bloqueTray}>
+                <Text style={styles.trayTitulo}>
+                  {tituloTrayectoria(t.trayectoria)}: sale por {textoSalidas(t.trayectoria)}
+                </Text>
+                <Text style={styles.trayTipos}>
+                  {tipos.length ? tipos.map(etiquetaDeCodigo).join(', ') : 'Sin tipos definidos'}
+                </Text>
+                {!!(t.asignacion.observacion || '').trim() && (
+                  <Text style={extra.observacion}>Observación: {t.asignacion.observacion.trim()}</Text>
+                )}
+              </View>
             </View>
           );
         })}
