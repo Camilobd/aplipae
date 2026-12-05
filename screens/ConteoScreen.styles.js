@@ -4,7 +4,7 @@ import { colors, spacing, radius, typography } from '../styles/theme';
 // Medidas de la matriz (la columna de entradas, las celdas y las salidas de cada fila deben alinear)
 export const ANCHO_ENTRADA = 78;
 export const ALTO_CABECERA = 92;
-export const ANCHO_SALIDAS = 92;
+export const ANCHO_SALIDAS = 104;
 
 export const styles = StyleSheet.create({
   raiz: { flex: 1, backgroundColor: colors.background },

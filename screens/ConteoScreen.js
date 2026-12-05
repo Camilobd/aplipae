@@ -323,6 +323,14 @@ export default function ConteoScreen({ route }) {
     matriz.entradas.forEach((e) => { m[e.codigo] = altoFila(e); });
     return m;
   }, [matriz]);
+  // Altura real de cada fila: la mide el bloque de salidas (el más alto de la fila) y las otras dos
+  // partes la copian, así la fila siempre alinea aunque las salidas ocupen más líneas de lo previsto
+  const [medidos, setMedidos] = useState({});
+  const medir = (codigo, alto) => {
+    const h = Math.ceil(alto);
+    setMedidos((prev) => (prev[codigo] === h ? prev : { ...prev, [codigo]: h }));
+  };
+  const altoDe = (codigo) => medidos[codigo] ?? altos[codigo];
 
   /* ---------- Pantallas ---------- */
   if (cargando) {
@@ -525,7 +533,7 @@ export default function ConteoScreen({ route }) {
               return (
                 <Pressable
                   key={e.codigo}
-                  style={[styles.entradaCab, { height: altos[e.codigo] }]}
+                  style={[styles.entradaCab, { height: altoDe(e.codigo) }]}
                   disabled={!e.observacion}
                   onPress={() => verObservacion(e)}
                 >
@@ -561,7 +569,7 @@ export default function ConteoScreen({ route }) {
                 ))}
               </View>
               {matriz.entradas.map((e) => (
-                <View key={e.codigo} style={[styles.filaMatriz, { height: altos[e.codigo] }]}>
+                <View key={e.codigo} style={[styles.filaMatriz, { height: altoDe(e.codigo) }]}>
                   {matriz.columnas.map((t) => {
                     const aplica = !!trayectoriaDeCelda(matriz, e.codigo, t.codigo, salidas[e.codigo]);
                     return (
@@ -587,7 +595,11 @@ export default function ConteoScreen({ route }) {
               <Text style={styles.esquinaTexto}>Sale por</Text>
             </View>
             {matriz.entradas.map((e) => (
-              <View key={e.codigo} style={[styles.salidasFila, { height: altos[e.codigo] }]}>
+              <View
+                key={e.codigo}
+                style={[styles.salidasFila, { minHeight: altos[e.codigo] }]}
+                onLayout={(ev) => medir(e.codigo, ev.nativeEvent.layout.height)}
+              >
                 {e.trayectorias.map((tr) => (
                   <View key={tr.id}>
                     <Text style={styles.salidasTitulo} numberOfLines={1}>{tr.titulo}</Text>
